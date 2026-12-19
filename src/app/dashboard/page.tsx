@@ -2,7 +2,12 @@
 
 import Link from "next/link";
 import { UserButton, useUser } from "@clerk/nextjs";
-import { useConvexAuth, useMutation, useQuery } from "convex/react";
+import {
+  useConvexAuth,
+  useMutation,
+  usePaginatedQuery,
+  useQuery,
+} from "convex/react";
 import { api } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
 import { useEffect, useState } from "react";
@@ -158,12 +163,30 @@ export default function DashboardPage() {
     api.tools.listAll,
     ready ? (categoryFilter ? { category: categoryFilter } : {}) : "skip"
   );
+  const {
+    results: pagedTools,
+    status: toolsPageStatus,
+    loadMore: loadMoreTools,
+  } = usePaginatedQuery(
+    api.tools.listAllPaginated,
+    ready ? (categoryFilter ? { category: categoryFilter } : {}) : "skip",
+    { initialNumItems: 6 }
+  );
   const myListings = useQuery(api.tools.listMine, ready ? {} : "skip");
   const myRequests = useQuery(api.loans.listMyRequests, ready ? {} : "skip");
   const incoming = useQuery(api.loans.listIncoming, ready ? {} : "skip");
   const adminLoans = useQuery(
     api.loans.listAllLoans,
     me?.role === "admin" ? {} : "skip"
+  );
+  const {
+    results: pagedAdminLoans,
+    status: loansPageStatus,
+    loadMore: loadMoreLoans,
+  } = usePaginatedQuery(
+    api.loans.listAllLoansPaginated,
+    me?.role === "admin" ? {} : "skip",
+    { initialNumItems: 10 }
   );
   const adminLenders = useQuery(
     api.users.listLendersForAdmin,
@@ -306,7 +329,10 @@ export default function DashboardPage() {
   };
 
   const availableCount = (allTools ?? []).filter((t: any) => t.isAvailable).length;
-  const filteredTools = (allTools ?? []).filter((t: any) => {
+  const toolsSource = pagedTools.length > 0 || toolsPageStatus !== "LoadingFirstPage"
+    ? pagedTools
+    : (allTools ?? []);
+  const filteredTools = toolsSource.filter((t: any) => {
     if (!searchQuery.trim()) return true;
     const q = searchQuery.toLowerCase();
     return (
@@ -986,7 +1012,7 @@ export default function DashboardPage() {
                   </div>
                 </div>
 
-                {allTools === undefined ? (
+                {toolsPageStatus === "LoadingFirstPage" && allTools === undefined ? (
                   <ToolGridSkeleton cards={4} />
                 ) : filteredTools.length === 0 ? (
                   <div className="mt-4">
@@ -1086,6 +1112,18 @@ export default function DashboardPage() {
                         </div>
                       </div>
                     ))}
+                  </div>
+                )}
+                {(toolsPageStatus === "CanLoadMore" || toolsPageStatus === "LoadingMore") && (
+                  <div className="mt-4 flex justify-center">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={toolsPageStatus === "LoadingMore"}
+                      onClick={() => loadMoreTools(6)}
+                    >
+                      {toolsPageStatus === "LoadingMore" ? "Loading..." : "Load more tools"}
+                    </Button>
                   </div>
                 )}
               </section>
@@ -1534,9 +1572,9 @@ export default function DashboardPage() {
                           Complete borrow ledger across lenders and borrowers
                         </p>
                       </div>
-                      {adminLoans === undefined ? (
+                      {loansPageStatus === "LoadingFirstPage" && adminLoans === undefined ? (
                         <ListSkeleton rows={2} />
-                      ) : adminLoans.length === 0 ? (
+                      ) : pagedAdminLoans.length === 0 ? (
                         <div className="p-4">
                           <Empty
                             image={<EmptyImageAllClear />}
@@ -1545,46 +1583,63 @@ export default function DashboardPage() {
                           />
                         </div>
                       ) : (
-                        <Table>
-                          <TableHeader>
-                            <TableRow>
-                              <TableHead className="pl-5">Tool</TableHead>
-                              <TableHead>Lender → Borrower</TableHead>
-                              <TableHead>Dates</TableHead>
-                              <TableHead className="pr-5 text-right">Status</TableHead>
-                            </TableRow>
-                          </TableHeader>
-                          <TableBody>
-                            {adminLoans.map((loan: any) => {
-                              const overdue = loan.status === "approved" && loan.endDate < today;
-                              const badgeVariant = overdue
-                                ? "overdue"
-                                : loan.status === "returned"
-                                  ? "available"
-                                  : loan.status === "approved"
-                                    ? "borrowed"
-                                    : "default";
-                              return (
-                                <TableRow key={loan._id}>
-                                  <TableCell className="pl-5 font-medium">
-                                    {loan.toolName}
-                                  </TableCell>
-                                  <TableCell className="text-[var(--ink-muted)]">
-                                    {loan.lenderName} → {loan.borrowerName}
-                                  </TableCell>
-                                  <TableCell className="font-mono text-xs text-[var(--ink-muted)] tabular-nums whitespace-nowrap">
-                                    {loan.startDate}..{loan.endDate}
-                                  </TableCell>
-                                  <TableCell className="pr-5 text-right">
-                                    <Badge variant={badgeVariant}>
-                                      {overdue ? "Overdue" : loan.status}
-                                    </Badge>
-                                  </TableCell>
-                                </TableRow>
-                              );
-                            })}
-                          </TableBody>
-                        </Table>
+                        <>
+                          <Table>
+                            <TableHeader>
+                              <TableRow>
+                                <TableHead className="pl-5">Tool</TableHead>
+                                <TableHead>Lender → Borrower</TableHead>
+                                <TableHead>Dates</TableHead>
+                                <TableHead className="pr-5 text-right">Status</TableHead>
+                              </TableRow>
+                            </TableHeader>
+                            <TableBody>
+                              {pagedAdminLoans.map((loan: any) => {
+                                const overdue = loan.status === "approved" && loan.endDate < today;
+                                const badgeVariant = overdue
+                                  ? "overdue"
+                                  : loan.status === "returned"
+                                    ? "available"
+                                    : loan.status === "approved"
+                                      ? "borrowed"
+                                      : "default";
+                                return (
+                                  <TableRow key={loan._id}>
+                                    <TableCell className="pl-5 font-medium">
+                                      {loan.toolName}
+                                    </TableCell>
+                                    <TableCell className="text-[var(--ink-muted)]">
+                                      {loan.lenderName} → {loan.borrowerName}
+                                    </TableCell>
+                                    <TableCell className="font-mono text-xs text-[var(--ink-muted)] tabular-nums whitespace-nowrap">
+                                      {loan.startDate}..{loan.endDate}
+                                    </TableCell>
+                                    <TableCell className="pr-5 text-right">
+                                      <Badge variant={badgeVariant}>
+                                        {overdue ? "Overdue" : loan.status}
+                                      </Badge>
+                                    </TableCell>
+                                  </TableRow>
+                                );
+                              })}
+                            </TableBody>
+                          </Table>
+                          {(loansPageStatus === "CanLoadMore" ||
+                            loansPageStatus === "LoadingMore") && (
+                            <div className="flex justify-center border-t border-[var(--border)] p-3">
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                disabled={loansPageStatus === "LoadingMore"}
+                                onClick={() => loadMoreLoans(10)}
+                              >
+                                {loansPageStatus === "LoadingMore"
+                                  ? "Loading..."
+                                  : "Load more loans"}
+                              </Button>
+                            </div>
+                          )}
+                        </>
                       )}
                     </div>
                   </TabsContent>

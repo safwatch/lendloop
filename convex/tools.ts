@@ -1,4 +1,5 @@
 import { mutation, query } from "./_generated/server";
+import { paginationOptsValidator } from "convex/server";
 import { v } from "convex/values";
 import { toolConditionValidator } from "./schema";
 import { getAuthenticatedUser } from "./users";
@@ -44,6 +45,37 @@ export const listAll = query({
         };
       })
     );
+  },
+});
+
+export const listAllPaginated = query({
+  args: {
+    category: v.optional(v.string()),
+    paginationOpts: paginationOptsValidator,
+  },
+  handler: async (ctx, args) => {
+    await getAuthenticatedUser(ctx);
+    const page = args.category
+      ? await ctx.db
+          .query("tools")
+          .withIndex("by_category", (q) => q.eq("category", args.category!))
+          .order("desc")
+          .paginate(args.paginationOpts)
+      : await ctx.db.query("tools").order("desc").paginate(args.paginationOpts);
+
+    return {
+      ...page,
+      page: await Promise.all(
+        page.page.map(async (tool) => {
+          const owner = (await ctx.db.get(tool.ownerId)) as Doc<"users"> | null;
+          return {
+            ...tool,
+            ownerName: owner?.name ?? "Neighbor",
+            ownerTrusted: owner?.trustedLender ?? false,
+          };
+        })
+      ),
+    };
   },
 });
 

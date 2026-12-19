@@ -5,6 +5,7 @@ import {
   mutation,
   query,
 } from "./_generated/server";
+import { paginationOptsValidator } from "convex/server";
 import type { Doc } from "./_generated/dataModel";
 import { internal } from "./_generated/api";
 import { v } from "convex/values";
@@ -227,6 +228,21 @@ export const listAllLoans = query({
     await requireAdmin(ctx);
     const loans = await ctx.db.query("loans").order("desc").collect();
     return await hydrateLoans(ctx, loans);
+  },
+});
+
+export const listAllLoansPaginated = query({
+  args: { paginationOpts: paginationOptsValidator },
+  handler: async (ctx, args) => {
+    await requireAdmin(ctx);
+    const page = await ctx.db
+      .query("loans")
+      .order("desc")
+      .paginate(args.paginationOpts);
+    return {
+      ...page,
+      page: await hydrateLoans(ctx, page.page),
+    };
   },
 });
 
