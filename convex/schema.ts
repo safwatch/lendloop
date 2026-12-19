@@ -34,10 +34,17 @@ export default defineSchema({
     .index("by_clerkId", ["clerkId"])
     .index("by_email", ["email"]),
 
+  categories: defineTable({
+    slug: v.string(),
+    label: v.string(),
+    createdBy: v.optional(v.id("users")),
+    createdAt: v.number(),
+  }).index("by_slug", ["slug"]),
+
   tools: defineTable({
     ownerId: v.id("users"),
     name: v.string(),
-    category: toolCategoryValidator,
+    category: v.string(),
     condition: toolConditionValidator,
     shortDescription: v.string(),
     isAvailable: v.boolean(),

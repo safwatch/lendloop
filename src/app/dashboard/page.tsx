@@ -30,7 +30,18 @@ import {
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { DecorIcon } from "@/components/ui/decor-icon";
+import { FullWidthDivider } from "@/components/ui/full-width-divider";
 import { Input } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   Dialog,
   DialogContent,
@@ -44,23 +55,21 @@ import { EmptyImageTray } from "@/components/empty/illustrations/EmptyImageTray"
 import { EmptyImageBell } from "@/components/empty/illustrations/EmptyImageBell";
 import { EmptyImageAllClear } from "@/components/empty/illustrations/EmptyImageAllClear";
 import "@/components/empty/empty.css";
+import { BarSparkline } from "@/components/charts/sparkline";
+import { BoardAnalytics } from "@/components/charts/board-analytics";
 import { cn } from "@/lib/utils";
 
-type Category = "power_tools" | "garden" | "kitchen" | "camping" | "other";
+type Category = string;
 type Condition = "new" | "good" | "fair";
 type Tab = "all" | "my_listings" | "my_requests" | "incoming" | "admin";
 
-const CATEGORIES: { value: Category; label: string }[] = [
-  { value: "power_tools", label: "Power Tools" },
-  { value: "garden", label: "Garden" },
-  { value: "kitchen", label: "Kitchen" },
-  { value: "camping", label: "Camping" },
-  { value: "other", label: "Other" },
+const DEFAULT_CATEGORIES: { slug: string; label: string; isDefault: boolean; _id?: string }[] = [
+  { slug: "power_tools", label: "Power Tools", isDefault: true },
+  { slug: "garden", label: "Garden", isDefault: true },
+  { slug: "kitchen", label: "Kitchen", isDefault: true },
+  { slug: "camping", label: "Camping", isDefault: true },
+  { slug: "other", label: "Other", isDefault: true },
 ];
-
-const CATEGORY_LABELS: Record<string, string> = Object.fromEntries(
-  CATEGORIES.map((c) => [c.value, c.label])
-);
 
 const CONDITION_LABELS: Record<string, string> = {
   new: "New",
@@ -137,8 +146,14 @@ export default function DashboardPage() {
   const [tab, setTab] = useState<Tab>("all");
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [categoryFilter, setCategoryFilter] = useState<Category | "">("");
+  const [searchQuery, setSearchQuery] = useState("");
 
   const ready = Boolean(isAuthenticated && me);
+  const categoriesQuery = useQuery(api.categories.list, ready ? {} : "skip");
+  const categories = categoriesQuery ?? DEFAULT_CATEGORIES;
+  const categoryLabels: Record<string, string> = Object.fromEntries(
+    categories.map((c) => [c.slug, c.label])
+  );
   const allTools = useQuery(
     api.tools.listAll,
     ready ? (categoryFilter ? { category: categoryFilter } : {}) : "skip"
@@ -158,6 +173,8 @@ export default function DashboardPage() {
   const createTool = useMutation(api.tools.create);
   const updateTool = useMutation(api.tools.update);
   const removeTool = useMutation(api.tools.remove);
+  const createCategory = useMutation(api.categories.create);
+  const removeCategory = useMutation(api.categories.remove);
   const requestLoan = useMutation(api.loans.requestLoan);
   const approveLoan = useMutation(api.loans.approveLoan);
   const declineLoan = useMutation(api.loans.declineLoan);
@@ -168,6 +185,12 @@ export default function DashboardPage() {
   const [newCat, setNewCat] = useState<Category>("power_tools");
   const [newCond, setNewCond] = useState<Condition>("good");
   const [newDesc, setNewDesc] = useState("");
+  const [createOpen, setCreateOpen] = useState(false);
+  const [addingCategoryFor, setAddingCategoryFor] = useState<
+    "create" | "edit" | null
+  >(null);
+  const [customCategoryName, setCustomCategoryName] = useState("");
+  const [adminCategoryName, setAdminCategoryName] = useState("");
 
   const [editTarget, setEditTarget] = useState<{
     id: Id<"tools">;
@@ -198,6 +221,12 @@ export default function DashboardPage() {
       });
     }
   }, [isSignedIn, isAuthenticated, me, syncUser]);
+
+  useEffect(() => {
+    if (!feedback) return;
+    const timer = setTimeout(() => setFeedback(null), 4000);
+    return () => clearTimeout(timer);
+  }, [feedback]);
 
   const runAction = async (
     key: string,
@@ -230,6 +259,7 @@ export default function DashboardPage() {
         });
         setNewName("");
         setNewDesc("");
+        setCreateOpen(false);
       },
       "Tool listing published."
     );
@@ -276,10 +306,71 @@ export default function DashboardPage() {
   };
 
   const availableCount = (allTools ?? []).filter((t: any) => t.isAvailable).length;
+  const filteredTools = (allTools ?? []).filter((t: any) => {
+    if (!searchQuery.trim()) return true;
+    const q = searchQuery.toLowerCase();
+    return (
+      t.name.toLowerCase().includes(q) ||
+      t.shortDescription.toLowerCase().includes(q) ||
+      t.ownerName.toLowerCase().includes(q)
+    );
+  });
   const pendingIncomingCount = (incoming ?? []).filter(
     (l: any) => l.status === "pending"
   ).length;
   const today = todayYYYYMMDD();
+
+  const categoryChartData = categories.map((c) => {
+    const items = (allTools ?? []).filter((t: any) => t.category === c.slug);
+    return {
+      category: c.label,
+      available: items.filter((t: any) => t.isAvailable).length,
+      borrowed: items.filter((t: any) => !t.isAvailable).length,
+    };
+  });
+
+  const handleAddInlineCategory = async (target: "create" | "edit") => {
+    if (!customCategoryName.trim()) return;
+    await runAction(
+      "create-cat",
+      async () => {
+        const created = await createCategory({ label: customCategoryName });
+        if (target === "create") {
+          setNewCat(created.slug);
+        } else if (editTarget) {
+          setEditTarget({ ...editTarget, category: created.slug });
+        }
+        setCustomCategoryName("");
+        setAddingCategoryFor(null);
+      },
+      "Category added."
+    );
+  };
+
+  const handleAdminAddCategory = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!adminCategoryName.trim()) return;
+    await runAction(
+      "admin-create-cat",
+      async () => {
+        await createCategory({ label: adminCategoryName });
+        setAdminCategoryName("");
+      },
+      "Category added."
+    );
+  };
+
+  const conditionSparkData = (["new", "good", "fair"] as const).map((cond) => ({
+    label: cond,
+    count: (myListings ?? []).filter((t: any) => t.condition === cond).length,
+  }));
+
+  const incomingSparkData = (["pending", "approved", "returned", "declined"] as const).map(
+    (st) => ({
+      label: st,
+      count: (incoming ?? []).filter((l: any) => l.status === st).length,
+    })
+  );
 
   const navGroups = [
     {
@@ -317,9 +408,10 @@ export default function DashboardPage() {
   };
 
   return (
-    <div className="min-h-screen bg-[var(--bg)]">
+    <div className="min-h-screen overflow-x-clip bg-[var(--bg)]">
       {/* Main bordered app frame */}
-      <div className="mx-auto flex min-h-screen w-full max-w-5xl flex-col lg:border-x lg:border-[var(--border)] md:flex-row">
+      <div className="relative mx-auto flex min-h-screen w-full max-w-5xl flex-col lg:border-x lg:border-[var(--border)] md:flex-row">
+        <FullWidthDivider className="bottom-14 z-[5]" />
         {/* Desktop Sidebar */}
         <aside className="hidden w-60 shrink-0 flex-col border-r border-[var(--border)] bg-[var(--surface)] md:flex">
           <div className="flex h-14 items-center justify-between border-b border-[var(--border)] px-4">
@@ -384,7 +476,7 @@ export default function DashboardPage() {
             ))}
           </nav>
 
-          <div className="relative flex h-14 shrink-0 items-center justify-between gap-2 border-t border-[var(--border)] px-4">
+          <div className="relative flex h-14 shrink-0 items-center justify-between gap-2 px-4">
             <DecorIcon position="top-left" />
             {me === undefined ? (
               <div className="space-y-1.5">
@@ -434,11 +526,7 @@ export default function DashboardPage() {
             </div>
 
             <div className="flex items-center gap-2">
-              <Button
-                size="sm"
-                variant={tab === "my_listings" ? "outline" : "default"}
-                onClick={() => selectTab("my_listings")}
-              >
+              <Button size="sm" onClick={() => setCreateOpen(true)}>
                 <Plus className="h-3.5 w-3.5" aria-hidden="true" />
                 List a tool
               </Button>
@@ -483,9 +571,21 @@ export default function DashboardPage() {
                   {allTools === undefined ? (
                     <div className="skeleton-shimmer mt-2 h-7 w-10 rounded" />
                   ) : (
-                    <p className="mt-1 font-mono text-2xl font-semibold tabular-nums">
-                      {availableCount}
-                    </p>
+                    <div className="mt-1 flex items-end justify-between gap-3">
+                      <p className="font-mono text-2xl font-semibold tabular-nums">
+                        {availableCount}
+                      </p>
+                      <div className="w-24">
+                        <BarSparkline
+                          data={categoryChartData}
+                          dataKey="available"
+                          height={28}
+                          color="var(--chart-1)"
+                          barRadius={2}
+                          aria-label="Available tools by category"
+                        />
+                      </div>
+                    </div>
                   )}
                 </div>
                 <div className="relative px-5 py-4">
@@ -495,9 +595,21 @@ export default function DashboardPage() {
                   {myListings === undefined ? (
                     <div className="skeleton-shimmer mt-2 h-7 w-10 rounded" />
                   ) : (
-                    <p className="mt-1 font-mono text-2xl font-semibold tabular-nums">
-                      {myListings.length}
-                    </p>
+                    <div className="mt-1 flex items-end justify-between gap-3">
+                      <p className="font-mono text-2xl font-semibold tabular-nums">
+                        {myListings.length}
+                      </p>
+                      <div className="w-20">
+                        <BarSparkline
+                          data={conditionSparkData}
+                          dataKey="count"
+                          height={28}
+                          color="var(--chart-2)"
+                          barRadius={2}
+                          aria-label="My listings by condition"
+                        />
+                      </div>
+                    </div>
                   )}
                 </div>
                 <div className="relative px-5 py-4">
@@ -507,9 +619,21 @@ export default function DashboardPage() {
                   {incoming === undefined ? (
                     <div className="skeleton-shimmer mt-2 h-7 w-10 rounded" />
                   ) : (
-                    <p className="mt-1 font-mono text-2xl font-semibold tabular-nums">
-                      {pendingIncomingCount}
-                    </p>
+                    <div className="mt-1 flex items-end justify-between gap-3">
+                      <p className="font-mono text-2xl font-semibold tabular-nums">
+                        {pendingIncomingCount}
+                      </p>
+                      <div className="w-20">
+                        <BarSparkline
+                          data={incomingSparkData}
+                          dataKey="count"
+                          height={28}
+                          color="var(--chart-4)"
+                          barRadius={2}
+                          aria-label="Incoming requests by status"
+                        />
+                      </div>
+                    </div>
                   )}
                 </div>
               </div>
@@ -541,6 +665,115 @@ export default function DashboardPage() {
                 </Button>
               </div>
             )}
+
+            {/* Add New Tool Dialog */}
+            <Dialog open={createOpen} onOpenChange={setCreateOpen}>
+              <DialogContent>
+                <DialogHeader>
+                  <DialogTitle>List a new tool</DialogTitle>
+                </DialogHeader>
+                <form onSubmit={handleCreateTool} className="mt-3 space-y-3">
+                  <label className="block space-y-1 text-xs font-medium text-[var(--ink-muted)]">
+                    <span>Tool name</span>
+                    <Input
+                      type="text"
+                      required
+                      aria-label="Tool name"
+                      placeholder="e.g. Makita Jigsaw"
+                      value={newName}
+                      onChange={(e) => setNewName(e.target.value)}
+                    />
+                  </label>
+                  <div className="grid grid-cols-2 gap-3">
+                    <label className="block space-y-1 text-xs font-medium text-[var(--ink-muted)]">
+                      <span>Category</span>
+                      <Select
+                        aria-label="Tool category"
+                        value={newCat}
+                        onChange={(e) => {
+                          if (e.target.value === "__add_new__") {
+                            setAddingCategoryFor("create");
+                            return;
+                          }
+                          setAddingCategoryFor(null);
+                          setNewCat(e.target.value);
+                        }}
+                      >
+                        {categories.map((c) => (
+                          <option key={c.slug} value={c.slug}>
+                            {c.label}
+                          </option>
+                        ))}
+                        <option value="__add_new__">+ Add new category...</option>
+                      </Select>
+                    </label>
+                    <label className="block space-y-1 text-xs font-medium text-[var(--ink-muted)]">
+                      <span>Condition</span>
+                      <Select
+                        aria-label="Tool condition"
+                        value={newCond}
+                        onChange={(e) => setNewCond(e.target.value as Condition)}
+                      >
+                        <option value="new">New</option>
+                        <option value="good">Good</option>
+                        <option value="fair">Fair</option>
+                      </Select>
+                    </label>
+                  </div>
+                  {addingCategoryFor === "create" && (
+                    <div className="flex items-center gap-2 rounded-md border border-[var(--border)] bg-[var(--bg)] p-2">
+                      <Input
+                        type="text"
+                        aria-label="New category name"
+                        placeholder="New category (e.g. Automotive)"
+                        value={customCategoryName}
+                        onChange={(e) => setCustomCategoryName(e.target.value)}
+                      />
+                      <Button
+                        type="button"
+                        size="sm"
+                        disabled={busyId === "create-cat"}
+                        onClick={() => void handleAddInlineCategory("create")}
+                      >
+                        Add
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => setAddingCategoryFor(null)}
+                      >
+                        Cancel
+                      </Button>
+                    </div>
+                  )}
+                  <label className="block space-y-1 text-xs font-medium text-[var(--ink-muted)]">
+                    <span>Short description &amp; pickup notes</span>
+                    <Input
+                      type="text"
+                      required
+                      aria-label="Short description"
+                      placeholder="e.g. Includes 2 batteries and carry case"
+                      value={newDesc}
+                      onChange={(e) => setNewDesc(e.target.value)}
+                    />
+                  </label>
+                  <div className="flex justify-end gap-2 pt-2">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => setCreateOpen(false)}
+                    >
+                      Cancel
+                    </Button>
+                    <Button type="submit" disabled={busyId === "create-tool"}>
+                      <Plus className="h-4 w-4" aria-hidden="true" />
+                      {busyId === "create-tool" ? "Publishing..." : "Publish listing"}
+                    </Button>
+                  </div>
+                </form>
+              </DialogContent>
+            </Dialog>
 
             {/* Borrow Request Dialog */}
             <Dialog
@@ -626,27 +859,32 @@ export default function DashboardPage() {
                     <div className="grid grid-cols-2 gap-3">
                       <label className="block space-y-1 text-xs font-medium text-[var(--ink-muted)]">
                         <span>Category</span>
-                        <select
+                        <Select
                           aria-label="Tool category"
                           value={editTarget.category}
-                          onChange={(e) =>
+                          onChange={(e) => {
+                            if (e.target.value === "__add_new__") {
+                              setAddingCategoryFor("edit");
+                              return;
+                            }
+                            setAddingCategoryFor(null);
                             setEditTarget({
                               ...editTarget,
-                              category: e.target.value as Category,
-                            })
-                          }
-                          className="h-9 w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-3 text-sm text-[var(--ink)]"
+                              category: e.target.value,
+                            });
+                          }}
                         >
-                          {CATEGORIES.map((c) => (
-                            <option key={c.value} value={c.value}>
+                          {categories.map((c) => (
+                            <option key={c.slug} value={c.slug}>
                               {c.label}
                             </option>
                           ))}
-                        </select>
+                          <option value="__add_new__">+ Add new category...</option>
+                        </Select>
                       </label>
                       <label className="block space-y-1 text-xs font-medium text-[var(--ink-muted)]">
                         <span>Condition</span>
-                        <select
+                        <Select
                           aria-label="Tool condition"
                           value={editTarget.condition}
                           onChange={(e) =>
@@ -655,14 +893,40 @@ export default function DashboardPage() {
                               condition: e.target.value as Condition,
                             })
                           }
-                          className="h-9 w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-3 text-sm text-[var(--ink)]"
                         >
                           <option value="new">New</option>
                           <option value="good">Good</option>
                           <option value="fair">Fair</option>
-                        </select>
+                        </Select>
                       </label>
                     </div>
+                    {addingCategoryFor === "edit" && (
+                      <div className="flex items-center gap-2 rounded-md border border-[var(--border)] bg-[var(--bg)] p-2">
+                        <Input
+                          type="text"
+                          aria-label="New category name"
+                          placeholder="New category (e.g. Automotive)"
+                          value={customCategoryName}
+                          onChange={(e) => setCustomCategoryName(e.target.value)}
+                        />
+                        <Button
+                          type="button"
+                          size="sm"
+                          disabled={busyId === "create-cat"}
+                          onClick={() => void handleAddInlineCategory("edit")}
+                        >
+                          Add
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => setAddingCategoryFor(null)}
+                        >
+                          Cancel
+                        </Button>
+                      </div>
+                    )}
                     <label className="block space-y-1 text-xs font-medium text-[var(--ink-muted)]">
                       <span>Short description</span>
                       <Input
@@ -698,41 +962,71 @@ export default function DashboardPage() {
               <section>
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <h1 className="text-lg font-semibold">All neighborhood tools</h1>
-                  <select
-                    aria-label="Filter by category"
-                    value={categoryFilter}
-                    onChange={(e) => setCategoryFilter(e.target.value as Category | "")}
-                    className="h-9 rounded-md border border-[var(--border)] bg-[var(--surface)] px-3 text-sm"
-                  >
-                    <option value="">All categories</option>
-                    {CATEGORIES.map((c) => (
-                      <option key={c.value} value={c.value}>
-                        {c.label}
-                      </option>
-                    ))}
-                  </select>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Input
+                      type="search"
+                      aria-label="Search tools"
+                      placeholder="Search tools or neighbors..."
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      className="h-9 w-52"
+                    />
+                    <Select
+                      aria-label="Filter by category"
+                      value={categoryFilter}
+                      onChange={(e) => setCategoryFilter(e.target.value as Category | "")}
+                    >
+                      <option value="">All categories</option>
+                      {categories.map((c) => (
+                        <option key={c.slug} value={c.slug}>
+                          {c.label}
+                        </option>
+                      ))}
+                    </Select>
+                  </div>
                 </div>
 
                 {allTools === undefined ? (
                   <ToolGridSkeleton cards={4} />
-                ) : allTools.length === 0 ? (
+                ) : filteredTools.length === 0 ? (
                   <div className="mt-4">
                     <Empty
                       image={<EmptyImageInventory />}
-                      title="No tools listed yet"
-                      description="Be the first neighbor to share a tool on the board."
+                      title={
+                        searchQuery.trim()
+                          ? "No matching tools found"
+                          : "No tools listed yet"
+                      }
+                      description={
+                        searchQuery.trim()
+                          ? "Try clearing your search or switching category filters."
+                          : "Be the first neighbor to share a tool on the board."
+                      }
                       accent="primary"
                       className="rounded-lg border border-[var(--border)] bg-[var(--surface)]"
                     >
-                      <Button size="sm" onClick={() => selectTab("my_listings")}>
-                        <Plus className="h-4 w-4" aria-hidden="true" />
-                        List a tool
-                      </Button>
+                      {searchQuery.trim() ? (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => {
+                            setSearchQuery("");
+                            setCategoryFilter("");
+                          }}
+                        >
+                          Clear filters
+                        </Button>
+                      ) : (
+                        <Button size="sm" onClick={() => setCreateOpen(true)}>
+                          <Plus className="h-4 w-4" aria-hidden="true" />
+                          List a tool
+                        </Button>
+                      )}
                     </Empty>
                   </div>
                 ) : (
                   <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
-                    {allTools.map((tool: any) => (
+                    {filteredTools.map((tool: any) => (
                       <div
                         key={tool._id}
                         className="flex flex-col justify-between rounded-lg border border-[var(--border)] bg-[var(--surface)] p-5"
@@ -749,7 +1043,7 @@ export default function DashboardPage() {
                           </p>
                           <div className="mt-2.5 flex flex-wrap items-center gap-2 font-mono text-xs text-[var(--ink-muted)]">
                             <span>
-                              {CATEGORY_LABELS[tool.category] ?? tool.category} ·{" "}
+                              {categoryLabels[tool.category] ?? tool.category} ·{" "}
                               {CONDITION_LABELS[tool.condition] ?? tool.condition} ·{" "}
                               {tool.ownerName}
                             </span>
@@ -798,58 +1092,14 @@ export default function DashboardPage() {
             )}
 
             {tab === "my_listings" && (
-              <section className="space-y-6">
-                <form
-                  onSubmit={handleCreateTool}
-                  className="grid gap-3 rounded-lg border border-[var(--border)] bg-[var(--surface)] p-5 sm:grid-cols-2"
-                >
-                  <h1 className="text-lg font-semibold sm:col-span-2">List a tool</h1>
-                  <Input
-                    type="text"
-                    required
-                    aria-label="Tool name"
-                    placeholder="Tool name (e.g. Makita Jigsaw)"
-                    value={newName}
-                    onChange={(e) => setNewName(e.target.value)}
-                  />
-                  <div className="grid grid-cols-2 gap-2">
-                    <select
-                      aria-label="Tool category"
-                      value={newCat}
-                      onChange={(e) => setNewCat(e.target.value as Category)}
-                      className="h-9 rounded-md border border-[var(--border)] bg-[var(--surface)] px-3 text-sm"
-                    >
-                      {CATEGORIES.map((c) => (
-                        <option key={c.value} value={c.value}>
-                          {c.label}
-                        </option>
-                      ))}
-                    </select>
-                    <select
-                      aria-label="Tool condition"
-                      value={newCond}
-                      onChange={(e) => setNewCond(e.target.value as Condition)}
-                      className="h-9 rounded-md border border-[var(--border)] bg-[var(--surface)] px-3 text-sm"
-                    >
-                      <option value="new">New</option>
-                      <option value="good">Good</option>
-                      <option value="fair">Fair</option>
-                    </select>
-                  </div>
-                  <Input
-                    type="text"
-                    required
-                    aria-label="Short description"
-                    placeholder="Short description & pickup notes"
-                    value={newDesc}
-                    onChange={(e) => setNewDesc(e.target.value)}
-                    className="sm:col-span-2"
-                  />
-                  <Button type="submit" className="w-fit" disabled={busyId === "create-tool"}>
+              <section className="space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <h1 className="text-lg font-semibold">My tool listings</h1>
+                  <Button size="sm" onClick={() => setCreateOpen(true)}>
                     <Plus className="h-4 w-4" aria-hidden="true" />
-                    {busyId === "create-tool" ? "Publishing..." : "Publish listing"}
+                    Add new
                   </Button>
-                </form>
+                </div>
 
                 {myListings === undefined ? (
                   <ListSkeleton rows={2} />
@@ -857,9 +1107,14 @@ export default function DashboardPage() {
                   <Empty
                     image={<EmptyImageListings />}
                     title="You haven't listed any tools"
-                    description="Add a tool above so neighbors can request to borrow it."
+                    description="Add a tool so neighbors can request to borrow it."
                     className="rounded-lg border border-[var(--border)] bg-[var(--surface)]"
-                  />
+                  >
+                    <Button size="sm" onClick={() => setCreateOpen(true)}>
+                      <Plus className="h-4 w-4" aria-hidden="true" />
+                      Add new tool
+                    </Button>
+                  </Empty>
                 ) : (
                   <ul className="divide-y divide-[var(--border)] rounded-lg border border-[var(--border)] bg-[var(--surface)]">
                     {myListings.map((tool: any) => (
@@ -870,7 +1125,7 @@ export default function DashboardPage() {
                         <div>
                           <p className="font-medium">{tool.name}</p>
                           <p className="font-mono text-xs text-[var(--ink-muted)]">
-                            {CATEGORY_LABELS[tool.category] ?? tool.category} ·{" "}
+                            {categoryLabels[tool.category] ?? tool.category} ·{" "}
                             {CONDITION_LABELS[tool.condition] ?? tool.condition} ·{" "}
                             {tool.isAvailable ? "Available" : "Borrowed"}
                           </p>
@@ -1083,90 +1338,262 @@ export default function DashboardPage() {
             )}
 
             {tab === "admin" && me?.role === "admin" && (
-              <section className="space-y-6">
-                <div>
-                  <h1 className="text-lg font-semibold">Admin: Lenders &amp; Trust Badges</h1>
-                  {adminLenders === undefined ? (
-                    <ListSkeleton rows={2} />
-                  ) : (
-                    <ul className="mt-3 divide-y divide-[var(--border)] rounded-lg border border-[var(--border)] bg-[var(--surface)]">
-                      {adminLenders.map((u: any) => (
-                        <li
-                          key={u._id}
-                          className="flex flex-wrap items-center justify-between gap-3 px-5 py-3"
-                        >
-                          <span className="text-sm font-medium">
-                            {u.name} ({u.role})
-                          </span>
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            disabled={busyId === `trust-${u._id}`}
-                            onClick={() =>
-                              void runAction(
-                                `trust-${u._id}`,
-                                () =>
-                                  setTrustedLender({
-                                    targetUserId: u._id,
-                                    trusted: !u.trustedLender,
-                                  }),
-                                u.trustedLender
-                                  ? "Trusted Lender badge revoked."
-                                  : "Marked as Trusted Lender."
-                              )
-                            }
-                          >
-                            {u.trustedLender ? "Trusted Lender (Revoke)" : "Mark Trusted Lender"}
-                          </Button>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </div>
-
-                <div>
-                  <h2 className="text-base font-semibold">Admin: All Loans</h2>
-                  {adminLoans === undefined ? (
-                    <ListSkeleton rows={2} />
-                  ) : adminLoans.length === 0 ? (
-                    <div className="mt-3">
-                      <Empty
-                        image={<EmptyImageAllClear />}
-                        title="No loans recorded yet"
-                        description="Borrow requests and active loans across the neighborhood will appear here."
-                        className="rounded-lg border border-[var(--border)] bg-[var(--surface)]"
-                      />
+              <section className="space-y-4">
+                <Tabs defaultValue="overview" className="w-full">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <h1 className="text-lg font-semibold">Admin Moderation</h1>
+                      <p className="text-xs text-[var(--ink-muted)]">
+                        Inventory analytics, RBAC trust badges, categories, and loan ledger
+                      </p>
                     </div>
-                  ) : (
-                    <ul className="mt-3 divide-y divide-[var(--border)] rounded-lg border border-[var(--border)] bg-[var(--surface)]">
-                      {adminLoans.map((loan: any) => {
-                        const overdue = loan.status === "approved" && loan.endDate < today;
-                        return (
-                          <li
-                            key={loan._id}
-                            className="flex flex-wrap items-center justify-between gap-2 px-5 py-3 text-sm"
+                    <TabsList aria-label="Admin moderation sections">
+                      <TabsTrigger value="overview">Overview</TabsTrigger>
+                      <TabsTrigger value="lenders">
+                        Lenders ({(adminLenders ?? []).length})
+                      </TabsTrigger>
+                      <TabsTrigger value="categories">
+                        Categories ({categories.length})
+                      </TabsTrigger>
+                      <TabsTrigger value="loans">
+                        All Loans ({(adminLoans ?? []).length})
+                      </TabsTrigger>
+                    </TabsList>
+                  </div>
+
+                  <TabsContent value="overview" className="mt-4">
+                    <BoardAnalytics
+                      data={categoryChartData}
+                      loading={allTools === undefined}
+                    />
+                  </TabsContent>
+
+                  <TabsContent value="lenders" className="mt-4">
+                    <div className="overflow-hidden rounded-lg border border-[var(--border)] bg-[var(--surface)]">
+                      <div className="border-b border-[var(--border)] px-5 py-4">
+                        <h2 className="text-base font-semibold">
+                          RBAC: Lenders &amp; Trust Badges
+                        </h2>
+                        <p className="text-xs text-[var(--ink-muted)]">
+                          Server-enforced roles and community trust verification
+                        </p>
+                      </div>
+                      {adminLenders === undefined ? (
+                        <ListSkeleton rows={2} />
+                      ) : (
+                        <Table>
+                          <TableHeader>
+                            <TableRow>
+                              <TableHead className="pl-5">Neighbor</TableHead>
+                              <TableHead>Role</TableHead>
+                              <TableHead>Trust Status</TableHead>
+                              <TableHead className="pr-5 text-right">Action</TableHead>
+                            </TableRow>
+                          </TableHeader>
+                          <TableBody>
+                            {adminLenders.map((u: any) => (
+                              <TableRow key={u._id}>
+                                <TableCell className="pl-5 font-medium">{u.name}</TableCell>
+                                <TableCell>
+                                  <Badge variant={u.role === "admin" ? "accent" : "default"}>
+                                    {u.role === "admin" && (
+                                      <Shield className="h-3 w-3" aria-hidden="true" />
+                                    )}
+                                    {u.role}
+                                  </Badge>
+                                </TableCell>
+                                <TableCell>
+                                  {u.trustedLender ? (
+                                    <Badge variant="available">
+                                      <ShieldCheck className="h-3 w-3" aria-hidden="true" />
+                                      Trusted Lender
+                                    </Badge>
+                                  ) : (
+                                    <span className="text-xs text-[var(--ink-muted)]">
+                                      Standard
+                                    </span>
+                                  )}
+                                </TableCell>
+                                <TableCell className="pr-5 text-right">
+                                  <Button
+                                    variant="outline"
+                                    size="sm"
+                                    disabled={busyId === `trust-${u._id}`}
+                                    onClick={() =>
+                                      void runAction(
+                                        `trust-${u._id}`,
+                                        () =>
+                                          setTrustedLender({
+                                            targetUserId: u._id,
+                                            trusted: !u.trustedLender,
+                                          }),
+                                        u.trustedLender
+                                          ? "Trusted Lender badge revoked."
+                                          : "Marked as Trusted Lender."
+                                      )
+                                    }
+                                  >
+                                    {u.trustedLender ? "Revoke badge" : "Mark Trusted Lender"}
+                                  </Button>
+                                </TableCell>
+                              </TableRow>
+                            ))}
+                          </TableBody>
+                        </Table>
+                      )}
+                    </div>
+                  </TabsContent>
+
+                  <TabsContent value="categories" className="mt-4">
+                    <div className="overflow-hidden rounded-lg border border-[var(--border)] bg-[var(--surface)]">
+                      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] px-5 py-4">
+                        <div>
+                          <h2 className="text-base font-semibold">Categories</h2>
+                          <p className="text-xs text-[var(--ink-muted)]">
+                            Manage tool categories available across the neighborhood board
+                          </p>
+                        </div>
+                        <form onSubmit={handleAdminAddCategory} className="flex items-center gap-2">
+                          <Input
+                            type="text"
+                            aria-label="New category"
+                            placeholder="Add category..."
+                            value={adminCategoryName}
+                            onChange={(e) => setAdminCategoryName(e.target.value)}
+                            className="h-8 w-44"
+                          />
+                          <Button
+                            type="submit"
+                            size="sm"
+                            disabled={busyId === "admin-create-cat"}
                           >
-                            <span>
-                              <span className="font-medium">{loan.toolName}</span> · {loan.lenderName}{" "}
-                              → {loan.borrowerName}
-                            </span>
-                            <span className="flex items-center gap-2 font-mono text-xs tabular-nums">
-                              {overdue && <Badge variant="overdue">Overdue</Badge>}
-                              <span>
-                                {loan.startDate}..{loan.endDate} · {loan.status}
-                              </span>
-                            </span>
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  )}
-                </div>
+                            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                            Add
+                          </Button>
+                        </form>
+                      </div>
+                      <Table>
+                        <TableHeader>
+                          <TableRow>
+                            <TableHead className="pl-5">Label</TableHead>
+                            <TableHead>Slug</TableHead>
+                            <TableHead>Type</TableHead>
+                            <TableHead className="pr-5 text-right">Action</TableHead>
+                          </TableRow>
+                        </TableHeader>
+                        <TableBody>
+                          {categories.map((c) => (
+                            <TableRow key={c.slug}>
+                              <TableCell className="pl-5 font-medium">{c.label}</TableCell>
+                              <TableCell className="font-mono text-xs text-[var(--ink-muted)]">
+                                {c.slug}
+                              </TableCell>
+                              <TableCell>
+                                <Badge variant={c.isDefault ? "default" : "accent"}>
+                                  {c.isDefault ? "Default" : "Custom"}
+                                </Badge>
+                              </TableCell>
+                              <TableCell className="pr-5 text-right">
+                                {c._id ? (
+                                  <Button
+                                    variant="destructive"
+                                    size="sm"
+                                    disabled={busyId === `rm-cat-${c._id}`}
+                                    onClick={() =>
+                                      void runAction(
+                                        `rm-cat-${c._id}`,
+                                        () =>
+                                          removeCategory({
+                                            categoryId: c._id as Id<"categories">,
+                                          }),
+                                        "Category removed."
+                                      )
+                                    }
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                                    Remove
+                                  </Button>
+                                ) : (
+                                  <span className="text-xs text-[var(--ink-muted)]">
+                                    Built-in
+                                  </span>
+                                )}
+                              </TableCell>
+                            </TableRow>
+                          ))}
+                        </TableBody>
+                      </Table>
+                    </div>
+                  </TabsContent>
+
+                  <TabsContent value="loans" className="mt-4">
+                    <div className="overflow-hidden rounded-lg border border-[var(--border)] bg-[var(--surface)]">
+                      <div className="border-b border-[var(--border)] px-5 py-4">
+                        <h2 className="text-base font-semibold">All Neighborhood Loans</h2>
+                        <p className="text-xs text-[var(--ink-muted)]">
+                          Complete borrow ledger across lenders and borrowers
+                        </p>
+                      </div>
+                      {adminLoans === undefined ? (
+                        <ListSkeleton rows={2} />
+                      ) : adminLoans.length === 0 ? (
+                        <div className="p-4">
+                          <Empty
+                            image={<EmptyImageAllClear />}
+                            title="No loans recorded yet"
+                            description="Borrow requests and active loans across the neighborhood will appear here."
+                          />
+                        </div>
+                      ) : (
+                        <Table>
+                          <TableHeader>
+                            <TableRow>
+                              <TableHead className="pl-5">Tool</TableHead>
+                              <TableHead>Lender → Borrower</TableHead>
+                              <TableHead>Dates</TableHead>
+                              <TableHead className="pr-5 text-right">Status</TableHead>
+                            </TableRow>
+                          </TableHeader>
+                          <TableBody>
+                            {adminLoans.map((loan: any) => {
+                              const overdue = loan.status === "approved" && loan.endDate < today;
+                              const badgeVariant = overdue
+                                ? "overdue"
+                                : loan.status === "returned"
+                                  ? "available"
+                                  : loan.status === "approved"
+                                    ? "borrowed"
+                                    : "default";
+                              return (
+                                <TableRow key={loan._id}>
+                                  <TableCell className="pl-5 font-medium">
+                                    {loan.toolName}
+                                  </TableCell>
+                                  <TableCell className="text-[var(--ink-muted)]">
+                                    {loan.lenderName} → {loan.borrowerName}
+                                  </TableCell>
+                                  <TableCell className="font-mono text-xs text-[var(--ink-muted)] tabular-nums whitespace-nowrap">
+                                    {loan.startDate}..{loan.endDate}
+                                  </TableCell>
+                                  <TableCell className="pr-5 text-right">
+                                    <Badge variant={badgeVariant}>
+                                      {overdue ? "Overdue" : loan.status}
+                                    </Badge>
+                                  </TableCell>
+                                </TableRow>
+                              );
+                            })}
+                          </TableBody>
+                        </Table>
+                      )}
+                    </div>
+                  </TabsContent>
+                </Tabs>
               </section>
             )}
           </main>
 
-          <footer className="relative flex h-14 shrink-0 items-center border-t border-[var(--border)] bg-[var(--surface)] px-4 md:px-6">
+          <footer className="relative flex h-14 shrink-0 items-center bg-[var(--surface)] px-4 md:px-6">
             <DecorIcon position="top-left" />
             <DecorIcon position="top-right" />
             <div className="flex w-full flex-wrap items-center justify-between gap-3 text-xs text-[var(--ink-muted)]">

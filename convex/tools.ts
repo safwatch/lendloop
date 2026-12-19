@@ -1,6 +1,6 @@
 import { mutation, query } from "./_generated/server";
 import { v } from "convex/values";
-import { toolCategoryValidator, toolConditionValidator } from "./schema";
+import { toolConditionValidator } from "./schema";
 import { getAuthenticatedUser } from "./users";
 import type { Doc } from "./_generated/dataModel";
 import { canDeleteTool, canEditTool, toPublicToolSummary } from "./lib/rbac";
@@ -23,7 +23,7 @@ export const listPublic = query({
 
 export const listAll = query({
   args: {
-    category: v.optional(toolCategoryValidator),
+    category: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
     await getAuthenticatedUser(ctx);
@@ -61,7 +61,7 @@ export const listMine = query({
 export const create = mutation({
   args: {
     name: v.string(),
-    category: toolCategoryValidator,
+    category: v.string(),
     condition: toolConditionValidator,
     shortDescription: v.string(),
   },
@@ -71,7 +71,7 @@ export const create = mutation({
     return await ctx.db.insert("tools", {
       ownerId: user._id,
       name: args.name.trim(),
-      category: args.category,
+      category: args.category.trim() || "other",
       condition: args.condition,
       shortDescription: args.shortDescription.trim(),
       isAvailable: true,
@@ -85,7 +85,7 @@ export const update = mutation({
   args: {
     toolId: v.id("tools"),
     name: v.string(),
-    category: toolCategoryValidator,
+    category: v.string(),
     condition: toolConditionValidator,
     shortDescription: v.string(),
   },
@@ -98,7 +98,7 @@ export const update = mutation({
     }
     await ctx.db.patch(args.toolId, {
       name: args.name.trim(),
-      category: args.category,
+      category: args.category.trim() || "other",
       condition: args.condition,
       shortDescription: args.shortDescription.trim(),
       updatedAt: Date.now(),

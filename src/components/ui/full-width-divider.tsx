@@ -14,7 +14,7 @@ export function FullWidthDivider({
     <div
       aria-hidden="true"
       className={cn(
-        "pointer-events-none absolute left-1/2 h-px w-screen -translate-x-1/2 bg-gradient-to-r from-transparent via-[var(--border)] via-15% to-transparent",
+        "pointer-events-none absolute left-1/2 h-px w-screen -translate-x-1/2 bg-[linear-gradient(to_right,transparent,var(--border)_12%,var(--border)_88%,transparent)]",
         position === "top" && "-top-px",
         position === "bottom" && "-bottom-px",
         className

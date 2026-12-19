@@ -8,6 +8,7 @@
  * @module
  */
 
+import type * as categories from "../categories.js";
 import type * as http from "../http.js";
 import type * as lib_hmac from "../lib/hmac.js";
 import type * as lib_rbac from "../lib/rbac.js";
@@ -23,6 +24,7 @@ import type {
 } from "convex/server";
 
 declare const fullApi: ApiFromModules<{
+  categories: typeof categories;
   http: typeof http;
   "lib/hmac": typeof lib_hmac;
   "lib/rbac": typeof lib_rbac;

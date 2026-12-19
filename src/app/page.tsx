@@ -59,9 +59,11 @@ const FALLBACK_PUBLIC_TOOLS = [
 function PublicToolsList({
   tools,
   subtitle,
+  categoryLabels = CATEGORY_LABELS,
 }: {
   tools: { id: string; name: string; category: string }[];
   subtitle: string;
+  categoryLabels?: Record<string, string>;
 }) {
   return (
     <section
@@ -108,7 +110,7 @@ function PublicToolsList({
               className="flex items-center justify-between gap-4 px-5 py-3.5 transition-colors duration-150 hover:bg-[var(--surface-muted)]/50"
             >
               <span className="font-medium text-[var(--ink)]">{tool.name}</span>
-              <Badge>{CATEGORY_LABELS[tool.category] ?? tool.category}</Badge>
+              <Badge>{categoryLabels[tool.category] ?? tool.category}</Badge>
             </li>
           ))}
         </ul>
@@ -147,10 +149,21 @@ function PublicToolsSkeleton() {
 
 function LivePublicToolsBoard() {
   const liveTools = useQuery(api.tools.listPublic);
+  const categories = useQuery(api.categories.list);
   if (liveTools === undefined) {
     return <PublicToolsSkeleton />;
   }
-  return <PublicToolsList tools={liveTools} subtitle={`${liveTools.length} available`} />;
+  const categoryLabels = {
+    ...CATEGORY_LABELS,
+    ...Object.fromEntries((categories ?? []).map((c) => [c.slug, c.label])),
+  };
+  return (
+    <PublicToolsList
+      tools={liveTools}
+      subtitle={`${liveTools.length} available`}
+      categoryLabels={categoryLabels}
+    />
+  );
 }
 
 export default function HomePage() {
