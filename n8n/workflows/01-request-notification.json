@@ -1,0 +1,52 @@
+{
+  "name": "LendLoop 01 - Request Notification",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "lendloop-request-notification",
+        "responseMode": "lastNode",
+        "options": {}
+      },
+      "id": "webhook-trigger",
+      "name": "Convex Webhook Trigger",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "webhookId": "lendloop-request-notification",
+      "position": [220, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const crypto = require('crypto');\nconst headers = $input.first().json.headers || {};\nconst body = $input.first().json.body || {};\nconst secret = $env.N8N_WEBHOOK_SECRET || '';\nconst ts = headers['x-lendloop-timestamp'];\nconst sig = headers['x-lendloop-signature'];\nif (!secret || !ts || !sig) {\n  throw new Error('Unauthorized: missing HMAC headers or secret');\n}\nif (Math.abs(Date.now() - Number(ts)) > 5 * 60 * 1000) {\n  throw new Error('Unauthorized: expired webhook timestamp');\n}\nconst expected = 'sha256=' + crypto.createHmac('sha256', secret).update(`${ts}.${JSON.stringify(body)}`).digest('hex');\nif (expected !== sig) {\n  throw new Error('Unauthorized: invalid HMAC signature');\n}\nreturn [{ json: { loanId: body.loanId, event: body.event, toolName: body.toolName, status: body.status, window: `${body.startDate}..${body.endDate}` } }];"
+      },
+      "id": "verify-hmac",
+      "name": "Verify HMAC Signature",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [460, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const item = $input.first().json;\nconst message = `[LendLoop] ${item.event}: ${item.toolName} is now ${item.status} (${item.window})`;\nconsole.log(message);\nreturn [{ json: { delivered: true, message } }];"
+      },
+      "id": "notify-minimal",
+      "name": "Log Minimal Notification",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [700, 300],
+      "retryOnFail": true,
+      "maxTries": 3
+    }
+  ],
+  "connections": {
+    "Convex Webhook Trigger": {
+      "main": [[{ "node": "Verify HMAC Signature", "type": "main", "index": 0 }]]
+    },
+    "Verify HMAC Signature": {
+      "main": [[{ "node": "Log Minimal Notification", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": {
+    "errorWorkflow": "LendLoop 03 - Error Handler"
+  }
+}
