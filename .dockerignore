@@ -1,0 +1,16 @@
+node_modules
+.next
+.git
+.env
+.env.local
+.env*.local
+.convex
+n8n_data
+.agents
+docs
+skills-lock.json
+CONTEXT.md
+DESIGN.md
+PRODUCT.md
+AGENTS.md
+CLAUDE.md
